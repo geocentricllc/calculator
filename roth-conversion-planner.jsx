@@ -555,6 +555,159 @@ export default function RothPlanner() {
   }, [filing, conversionStartAge, conversionEndAge, otherIncome, ssAnnualBenefit,
       ssStartAge, withdrawalAge, rmdAge, annualWithdrawal, fillTo24]);
 
+  // Strategic analysis — examines the projection and surfaces specific findings
+  // about the user's settings. Produces structured strengths, concerns, and
+  // suggestions tailored to their actual numbers.
+  const analysis = useMemo(() => {
+    const strengths = [];
+    const concerns = [];
+    const suggestions = [];
+
+    const hasConversions = conversionAmount > 0;
+    const conversionYears = Math.max(0, conversionEndAge - conversionStartAge + 1);
+    const totalConverted = hasConversions ? conversionAmount * conversionYears : 0;
+
+    // --- Find peak marginal bracket during conversion years and during RMD years ---
+    const convYearRows = projection.filter(r => r.age >= conversionStartAge && r.age <= conversionEndAge);
+    const rmdYearRows = projection.filter(r => r.age >= rmdAge);
+    const peakConvBracket = convYearRows.length > 0
+      ? Math.max(...convYearRows.map(r => r.conv_marginalBracket || 0)) : 0;
+    const peakRmdBracket = rmdYearRows.length > 0
+      ? Math.max(...rmdYearRows.map(r => r.conv_marginalBracket || 0)) : 0;
+
+    // --- IRMAA hit count in conversion years ---
+    const convIrmaaYears = convYearRows.filter(r => r.conv_irmaa > 0).length;
+    const totalIrmaaYears = projection.filter(r => r.conv_irmaa > 0).length;
+
+    // --- Final balance composition ---
+    const finalRow = projection[projection.length - 1];
+    const finalRoth = finalRow.conv_roth || 0;
+    const finalTrad = finalRow.conv_trad || 0;
+    const finalTotal = finalRoth + finalTrad;
+    const rothShare = finalTotal > 0 ? finalRoth / finalTotal : 0;
+
+    // --- Tax bracket arbitrage check: are conversions happening at lower brackets than future RMDs? ---
+    const bracketArbitrage = peakRmdBracket - peakConvBracket;
+
+    // ============== STRENGTHS ==============
+    if (hasConversions && conversionStartAge < 65) {
+      strengths.push({
+        title: 'Pre-Medicare conversion window',
+        text: `Converting before age 65 means no IRMAA Medicare premium surcharge concerns during ${Math.max(0, Math.min(conversionEndAge, 64) - conversionStartAge + 1)} of your conversion year(s). This is the cleanest window for aggressive conversions.`,
+      });
+    }
+    if (hasConversions && ssAnnualBenefit > 0 && conversionEndAge < ssStartAge) {
+      strengths.push({
+        title: 'Conversions complete before SS claims',
+        text: `Your conversion window ends at ${conversionEndAge}, before SS begins at ${ssStartAge}. This avoids the "tax torpedo" where conversions push more SS into the taxable column, which would inflate the effective marginal rate.`,
+      });
+    }
+    if (hasConversions && bracketArbitrage > 0) {
+      strengths.push({
+        title: 'Bracket arbitrage in your favor',
+        text: `You're converting at a peak bracket of ${Math.round(peakConvBracket)}% but your RMD years would otherwise hit ${Math.round(peakRmdBracket)}%. That's a ${Math.round(bracketArbitrage)}-point bracket arbitrage — paying tax now to avoid a higher rate later.`,
+      });
+    }
+    if (hasConversions && !payTaxFromIra) {
+      strengths.push({
+        title: 'Paying tax from outside the IRA',
+        text: 'Using taxable-account funds to pay conversion taxes preserves the full conversion amount in the Roth, where it grows tax-free. On accounts your size, this typically improves lifetime outcomes by six figures.',
+      });
+    }
+    if (summary.mode === 'montecarlo' && summary.winRate >= 0.75) {
+      strengths.push({
+        title: 'Robust across market scenarios',
+        text: `The strategy beats the no-conversion baseline in ${(summary.winRate * 100).toFixed(0)}% of simulated market histories. That's a strong signal — the conclusion is not dependent on a particular market outcome.`,
+      });
+    }
+
+    // ============== CONCERNS ==============
+    if (!hasConversions) {
+      concerns.push({
+        title: 'No conversions configured',
+        text: `With no conversion amount entered, you're seeing the do-nothing baseline. For an IRA of ${fmtM(iraBalance)} growing at ${growthRate}%, RMDs at ${rmdAge} will be substantial and may push you into higher brackets and IRMAA tiers permanently.`,
+      });
+    }
+    if (hasConversions && convIrmaaYears > 0) {
+      concerns.push({
+        title: `IRMAA triggered in ${convIrmaaYears} conversion year(s)`,
+        text: `Your conversion amount pushes MAGI into IRMAA territory in ${convIrmaaYears} year(s). The IRMAA Optimizer in the controls panel can find the maximum conversion that avoids surcharges. Whether this is worth it depends on whether the bracket arbitrage exceeds the IRMAA cost.`,
+      });
+    }
+    if (hasConversions && payTaxFromIra) {
+      concerns.push({
+        title: 'Paying conversion tax from the IRA itself',
+        text: 'When tax is paid from the IRA, less ends up in the Roth, which compounds the cost. If you have a taxable brokerage account or cash savings to pay the conversion tax instead, uncheck "Pay tax from IRA" to see the difference — it typically improves outcomes substantially.',
+      });
+    }
+    if (hasConversions && bracketArbitrage < 0) {
+      concerns.push({
+        title: 'Converting at a higher bracket than future RMDs',
+        text: `You're converting at ${Math.round(peakConvBracket)}% but your RMD-year peak bracket is only ${Math.round(peakRmdBracket)}%. This is reverse arbitrage — you may be paying more tax now than you would by simply taking RMDs. Consider reducing the conversion amount or extending the window.`,
+      });
+    }
+    if (summary.mode === 'montecarlo' && summary.winRate < 0.5) {
+      concerns.push({
+        title: 'Strategy underperforms in most scenarios',
+        text: `The conversion strategy beats baseline in only ${(summary.winRate * 100).toFixed(0)}% of simulations. This is a weak signal — the chosen amount may be too aggressive, or the timing may not align with your tax situation.`,
+      });
+    }
+    if (otherIncome === 0 && ssAnnualBenefit === 0 && hasConversions) {
+      concerns.push({
+        title: 'No other taxable income configured',
+        text: 'With $0 in Other Income and no SS, the model assumes you have zero taxable income outside conversions and RMDs. If you have a pension, dividends, or part-time work, add that — it materially affects the bracket math and the conversion sweet spot.',
+      });
+    }
+    if (hasConversions && rothShare < 0.20 && conversionYears < 10) {
+      concerns.push({
+        title: 'Modest Roth footprint at end of horizon',
+        text: `Even with conversions, only ${(rothShare * 100).toFixed(0)}% of your final balance will be in the Roth. A longer conversion window or larger annual amount would shift more wealth to the tax-free bucket.`,
+      });
+    }
+
+    // ============== SUGGESTIONS ==============
+    if (!hasConversions || (hasConversions && peakConvBracket <= 12 && peakRmdBracket >= 22)) {
+      suggestions.push({
+        title: 'Try filling at least the 12% bracket',
+        text: `Use the "Use 12%" button to fill the 12% bracket each year. This converts ${fmt(fillTo12)} per year at a low rate now — almost certainly cheaper than the 22%+ bracket your RMDs will eventually fall into.`,
+      });
+    }
+    if (hasConversions && peakConvBracket <= 22 && peakRmdBracket >= 24) {
+      suggestions.push({
+        title: 'Consider going up to the 22% bracket',
+        text: `Your RMDs will likely hit 24% (after standard deduction). Filling the 22% bracket now (use the "Use 22%" button) is typically still net positive when RMDs would otherwise spill into 24% — especially with IRMAA stacking on top.`,
+      });
+    }
+    if (hasConversions && conversionEndAge >= 63 && irmaaOptimal.constrained && conversionAmount > irmaaOptimal.amount) {
+      suggestions.push({
+        title: 'IRMAA-aware optimization available',
+        text: `Your current conversion amount of ${fmt(conversionAmount)} exceeds the IRMAA-safe ceiling of ${fmt(irmaaOptimal.amount)}. The "Apply IRMAA-Optimal Amount" button finds the largest conversion that avoids any Medicare surcharge. Worth comparing both scenarios.`,
+      });
+    }
+    if (hasConversions && ssAnnualBenefit > 0 && conversionStartAge < ssStartAge && conversionEndAge >= ssStartAge) {
+      suggestions.push({
+        title: 'Consider front-loading conversions before SS claim',
+        text: `Your conversion window spans the SS claim age. Conversions before SS begins are simpler — no SS taxability complication. Try shifting more of the conversion total into pre-SS years (ages ${conversionStartAge} to ${ssStartAge - 1}).`,
+      });
+    }
+    if (filing === 'mfj' && hasConversions) {
+      suggestions.push({
+        title: 'Stress-test the widow/er scenario',
+        text: 'MFJ brackets are roughly twice as wide as single brackets, and IRMAA thresholds are similarly larger. If one spouse passes, the survivor files single. Try toggling Filing Status to "Single" to see how the math shifts — it often makes more aggressive conversions while both spouses are alive look attractive.',
+      });
+    }
+    if (summary.mode === 'deterministic') {
+      suggestions.push({
+        title: 'Enable Monte Carlo for a robustness check',
+        text: 'Deterministic mode assumes a fixed return every year. Real markets are volatile. Enabling Monte Carlo shows whether the strategy holds up across a range of market scenarios and reports the win rate vs. baseline.',
+      });
+    }
+
+    return { strengths, concerns, suggestions };
+  }, [projection, summary, conversionAmount, conversionStartAge, conversionEndAge,
+      ssAnnualBenefit, ssStartAge, payTaxFromIra, otherIncome, iraBalance,
+      growthRate, rmdAge, filing, fillTo12, irmaaOptimal]);
+
   return (
     <div style={styles.app}>
       <style>{globalCss}</style>
@@ -568,10 +721,6 @@ export default function RothPlanner() {
               A multi-decade projection of traditional IRA conversions, weighing present taxation
               against future required distributions and Medicare surcharges.
             </div>
-          </div>
-          <div style={styles.dateline}>
-            <div style={styles.datelineLabel}>FILED</div>
-            <div style={styles.datelineDate}>MAY · MMXXVI</div>
           </div>
         </div>
         <div style={styles.rule} />
@@ -719,6 +868,8 @@ export default function RothPlanner() {
             <span style={styles.paneNum}>II.</span>
             <span style={styles.paneTitle}>The Verdict</span>
           </div>
+
+          <AnalysisCard analysis={analysis} />
 
           <div style={styles.summaryGrid}>
             <SummaryCard
@@ -1179,6 +1330,51 @@ const DetailLine = ({ label, value, faded, subtle, bold, indent }) => (
   </div>
 );
 
+const AnalysisCard = ({ analysis }) => {
+  const sections = [
+    { key: 'strengths', items: analysis.strengths, title: 'Strengths', icon: '✓', color: 'var(--teal)' },
+    { key: 'concerns', items: analysis.concerns, title: 'Concerns', icon: '!', color: 'var(--accent)' },
+    { key: 'suggestions', items: analysis.suggestions, title: 'Suggestions', icon: '→', color: 'var(--plum)' },
+  ];
+  const hasAny = sections.some(s => s.items.length > 0);
+  if (!hasAny) return null;
+
+  return (
+    <section style={styles.analysisCard}>
+      <div style={styles.analysisHeader}>
+        <div style={styles.analysisKicker}>EDITOR'S READ</div>
+        <h2 style={styles.analysisTitle}>What the numbers say about your plan</h2>
+        <div style={styles.analysisLede}>
+          A read of your current settings and projections — what's working, what isn't,
+          and where the strategy could be sharpened. Not a substitute for a CFP, but a
+          sanity check on the levers you're pulling.
+        </div>
+      </div>
+      <div style={styles.analysisGrid}>
+        {sections.map(s => (
+          s.items.length > 0 && (
+            <div key={s.key} style={styles.analysisSection}>
+              <div style={{ ...styles.analysisSectionHeader, color: s.color, borderBottomColor: s.color }}>
+                <span style={{ ...styles.analysisIcon, background: s.color }}>{s.icon}</span>
+                <span>{s.title}</span>
+                <span style={styles.analysisCount}>{s.items.length}</span>
+              </div>
+              <div style={styles.analysisItems}>
+                {s.items.map((item, i) => (
+                  <div key={i} style={styles.analysisItem}>
+                    <div style={{ ...styles.analysisItemTitle, color: s.color }}>{item.title}</div>
+                    <div style={styles.analysisItemText}>{item.text}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        ))}
+      </div>
+    </section>
+  );
+};
+
 const SummaryCard = ({ kicker, label, value, detail, tone }) => {
   const toneColor = tone === 'positive' ? 'var(--teal)' : tone === 'negative' ? 'var(--danger)' : 'var(--ink)';
   return (
@@ -1321,7 +1517,7 @@ const styles = {
     padding: '40px 32px 80px',
   },
   header: {
-    maxWidth: 1400,
+    maxWidth: 1600,
     margin: '0 auto 28px',
   },
   headerInner: {
@@ -1382,7 +1578,7 @@ const styles = {
     marginBottom: 2,
   },
   disclaimer: {
-    maxWidth: 1400,
+    maxWidth: 1600,
     margin: '0 auto 32px',
     padding: '14px 20px',
     background: 'var(--paper-warm)',
@@ -1394,10 +1590,10 @@ const styles = {
     lineHeight: 1.5,
   },
   layout: {
-    maxWidth: 1400,
+    maxWidth: 1600,
     margin: '0 auto',
     display: 'grid',
-    gridTemplateColumns: '340px 1fr',
+    gridTemplateColumns: '400px 1fr',
     gap: 36,
   },
   controlsPane: {
@@ -1655,6 +1851,107 @@ const styles = {
     gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
     gap: 16,
     marginBottom: 32,
+  },
+  analysisCard: {
+    background: 'var(--paper-card)',
+    border: '1px solid var(--rule)',
+    borderTop: '4px solid var(--ink)',
+    marginBottom: 32,
+    boxShadow: '0 1px 0 rgba(15, 23, 41, 0.04), 6px 6px 0 var(--paper-warm)',
+  },
+  analysisHeader: {
+    padding: '20px 24px 18px',
+    borderBottom: '1px solid var(--rule)',
+  },
+  analysisKicker: {
+    fontFamily: 'var(--mono)',
+    fontSize: 10,
+    letterSpacing: '0.3em',
+    color: 'var(--accent)',
+    fontWeight: 700,
+    marginBottom: 8,
+  },
+  analysisTitle: {
+    fontFamily: 'var(--serif)',
+    fontSize: 26,
+    fontWeight: 700,
+    margin: '0 0 8px',
+    letterSpacing: '-0.01em',
+    fontVariationSettings: '"opsz" 144',
+  },
+  analysisLede: {
+    fontFamily: 'var(--serif)',
+    fontStyle: 'italic',
+    fontSize: 14,
+    lineHeight: 1.45,
+    color: 'var(--ink-soft)',
+    maxWidth: 640,
+  },
+  analysisGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+    gap: 0,
+  },
+  analysisSection: {
+    padding: '20px 24px 22px',
+    borderRight: '1px solid var(--rule)',
+    borderBottom: '1px solid var(--rule)',
+  },
+  analysisSectionHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    fontFamily: 'var(--mono)',
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: '0.2em',
+    textTransform: 'uppercase',
+    paddingBottom: 10,
+    marginBottom: 14,
+    borderBottom: '2px solid',
+  },
+  analysisIcon: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 20,
+    height: 20,
+    color: 'var(--paper-card)',
+    fontFamily: 'var(--serif)',
+    fontWeight: 700,
+    fontSize: 13,
+    lineHeight: 1,
+  },
+  analysisCount: {
+    marginLeft: 'auto',
+    fontFamily: 'var(--mono)',
+    fontSize: 11,
+    color: 'var(--ink-soft)',
+    fontWeight: 500,
+    letterSpacing: 'normal',
+  },
+  analysisItems: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+  },
+  analysisItem: {
+    paddingLeft: 12,
+    borderLeft: '2px solid var(--rule)',
+  },
+  analysisItemTitle: {
+    fontFamily: 'var(--serif)',
+    fontSize: 15,
+    fontWeight: 700,
+    lineHeight: 1.25,
+    marginBottom: 4,
+    letterSpacing: '-0.005em',
+  },
+  analysisItemText: {
+    fontFamily: 'var(--sans)',
+    fontSize: 13,
+    lineHeight: 1.5,
+    color: 'var(--ink)',
   },
   summaryCard: {
     background: 'var(--paper-card)',
