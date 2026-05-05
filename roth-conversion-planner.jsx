@@ -84,6 +84,27 @@ const calcTaxByBracket = (taxable, filing) => {
   return breakdown;
 };
 
+// Solve for the largest additional conversion that keeps the year's taxable
+// income (after standard deduction and SS provisional-income feedback) at or
+// below the given bracket-top threshold. Returns 0 if already past the top.
+const solveHeadroom = (otherTaxableNonConv, ssBenefit, filing, bracketTopTaxable) => {
+  const stdDed = STD_DEDUCTION_2026[filing];
+  // Quick check: if current taxable already exceeds the threshold, no headroom
+  const currentTaxableSS = calcTaxableSS(ssBenefit, otherTaxableNonConv, filing);
+  const currentTaxable = Math.max(0, otherTaxableNonConv + currentTaxableSS - stdDed);
+  if (currentTaxable >= bracketTopTaxable) return 0;
+  // Binary search
+  let lo = 0, hi = 2_000_000;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    const newOtherTaxable = otherTaxableNonConv + mid;
+    const newTaxableSS = calcTaxableSS(ssBenefit, newOtherTaxable, filing);
+    const newTaxable = Math.max(0, newOtherTaxable + newTaxableSS - stdDed);
+    if (newTaxable <= bracketTopTaxable) lo = mid; else hi = mid;
+  }
+  return Math.max(0, Math.round(lo));
+};
+
 const marginalRate = (taxable, filing) => {
   const brackets = TAX_BRACKETS_2026[filing];
   for (const b of brackets) if (taxable <= b.top) return b.rate;
@@ -281,6 +302,28 @@ export default function RothPlanner() {
       const estate1 = trad1 * (1 - baseRate);
       const estate2 = trad2 * (1 - baseRate) + roth2;
 
+      // Bracket headroom: how much MORE income (i.e. additional conversion)
+      // could fit in the year before crossing into the next bracket. Accounts
+      // for SS provisional-income feedback via binary search.
+      const computeHeadroom = (currentTaxable, otherTaxableThisYear) => {
+        if (currentTaxable <= 0) {
+          // Headroom up to first bracket top, but adjusted for SS feedback
+          const brackets = TAX_BRACKETS_2026[filing];
+          return solveHeadroom(otherTaxableThisYear, ss, filing, brackets[0].top);
+        }
+        const brackets = TAX_BRACKETS_2026[filing];
+        // Find the bracket that currentTaxable falls into
+        for (let i = 0; i < brackets.length; i++) {
+          if (currentTaxable <= brackets[i].top) {
+            // Same-bracket headroom: solve for max additional conversion that
+            // keeps taxable at or below this bracket's top.
+            return solveHeadroom(otherTaxableThisYear, ss, filing, brackets[i].top);
+          }
+        }
+        return 0; // already in top bracket
+      };
+      const headroom2 = computeHeadroom(taxable2, otherTaxable2);
+
       noConversion.push({
         age, traditional: trad1, total: trad1,
         tax: tax1, irmaa: irmaa1, cumTax: cumTax1, cumIrmaa: cumIrmaa1,
@@ -295,6 +338,7 @@ export default function RothPlanner() {
         marginalBracket: marginalRate(taxable2, filing) * 100, estate: estate2,
         taxByBracket: taxByBracket2,
         cumSS,
+        bracketHeadroom: headroom2,
       });
     }
 
@@ -363,6 +407,7 @@ export default function RothPlanner() {
         conv_tax: pick(p => p.withConversion[i].tax),
         conv_irmaa: pick(p => p.withConversion[i].irmaa),
         conv_marginalBracket: pick(p => p.withConversion[i].marginalBracket),
+        conv_headroom: pick(p => p.withConversion[i].bracketHeadroom || 0),
         // Fields that don't depend on returns can be taken from any path
         conversion: allPaths[0].withConversion[i].conversion,
         conv_withdrawal: pick(p => p.withConversion[i].withdrawal),
@@ -419,6 +464,7 @@ export default function RothPlanner() {
         conv_taxByBracket: path.withConversion[i].taxByBracket,
         noConv_taxByBracket: row.taxByBracket,
         conv_cumSS: path.withConversion[i].cumSS,
+        conv_headroom: path.withConversion[i].bracketHeadroom,
       }));
     }
     // Monte Carlo: map median values into the same shape
@@ -447,6 +493,7 @@ export default function RothPlanner() {
       conv_taxByBracket: row.conv_taxByBracket,
       noConv_taxByBracket: row.noConv_taxByBracket,
       conv_cumSS: row.conv_cumSS,
+      conv_headroom: row.conv_headroom.p50,
       // MC-specific bands as [lower, upper] tuples — this is Recharts' supported
       // range Area format. Stacked white-fill masking does not work reliably.
       conv_total_band: [row.conv_total.p10, row.conv_total.p90],
@@ -1295,7 +1342,7 @@ export default function RothPlanner() {
           </ChartCard>
 
           {/* Year-by-year table */}
-          <ChartCard title="Year-by-Year Schedule" subtitle="Full projection by age. Click any row to see the federal tax broken down by bracket.">
+          <ChartCard title="Year-by-Year Schedule" subtitle="Full projection by age. Click any row to see federal tax broken down by bracket plus conversion headroom.">
             <div style={styles.tableWrap}>
               <table style={styles.table}>
                 <thead>
@@ -1586,6 +1633,23 @@ const RowDetail = ({ row, filing, otherIncome }) => {
           {row.conv_irmaa > 0 && (
             <div style={styles.detailIrmaa}>
               + IRMAA Medicare surcharge: <strong>{fmt(row.conv_irmaa)}</strong>
+            </div>
+          )}
+          {row.conv_headroom !== undefined && (
+            <div style={styles.detailHeadroom}>
+              <div style={styles.detailHeadroomLabel}>Conversion headroom</div>
+              <div style={styles.detailHeadroomValue}>
+                {row.conv_headroom > 0 ? fmt(row.conv_headroom) : '—'}
+                <span style={styles.detailHeadroomBracket}>
+                  {row.conv_headroom > 0
+                    ? ` available in the ${Math.round(row.conv_marginalBracket)}% bracket`
+                    : ' (currently at top of bracket)'}
+                </span>
+              </div>
+              <div style={styles.detailHeadroomHint}>
+                Additional conversion that would fit at this year's marginal rate before crossing into the next bracket.
+                Accounts for SS provisional-income feedback.
+              </div>
             </div>
           )}
         </div>
@@ -2621,6 +2685,44 @@ const styles = {
     color: 'var(--ink-soft)',
     borderBottom: '1px solid var(--rule)',
     fontWeight: 500,
+  },
+  detailHeadroom: {
+    marginTop: 12,
+    padding: '12px 14px',
+    background: 'var(--positive-bg)',
+    border: '1px solid var(--positive-soft)',
+    borderLeft: '3px solid var(--positive)',
+    borderRadius: 6,
+  },
+  detailHeadroomLabel: {
+    fontFamily: 'var(--sans)',
+    fontSize: 10,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    color: 'var(--positive)',
+    fontWeight: 700,
+    marginBottom: 4,
+  },
+  detailHeadroomValue: {
+    fontFamily: 'var(--mono)',
+    fontSize: 16,
+    fontWeight: 700,
+    color: 'var(--ink)',
+    fontVariant: 'tabular-nums',
+    marginBottom: 4,
+  },
+  detailHeadroomBracket: {
+    fontFamily: 'var(--sans)',
+    fontSize: 12,
+    fontWeight: 500,
+    color: 'var(--ink-soft)',
+    marginLeft: 4,
+  },
+  detailHeadroomHint: {
+    fontFamily: 'var(--sans)',
+    fontSize: 11,
+    color: 'var(--ink-soft)',
+    lineHeight: 1.4,
   },
   thNarrow: {
     position: 'sticky',
