@@ -1717,7 +1717,16 @@ const RowDetail = ({ row, filing, otherIncome }) => {
           )}
           {bb.map((b, idx) => {
             const pct = Math.round(b.rate * 100);
-            const widthPct = total > 0 ? (b.taxInBracket / total) * 100 : 0;
+            // Compute this bracket's full width (top of this bracket - top of previous)
+            const brackets = TAX_BRACKETS_2026[filing];
+            const bIdx = brackets.findIndex(br => Math.abs(br.rate - b.rate) < 1e-9);
+            const prevTop = bIdx > 0 ? brackets[bIdx - 1].top : 0;
+            const thisTop = brackets[bIdx].top;
+            const bracketWidth = Number.isFinite(thisTop) ? (thisTop - prevTop) : null;
+            // Fill % of this bracket's capacity that was actually used
+            const fillPct = bracketWidth && bracketWidth > 0
+              ? Math.min(100, (b.incomeInBracket / bracketWidth) * 100)
+              : 100; // top bracket is unbounded; treat as fully filled if reached
             return (
               <div key={idx} style={styles.bracketRow}>
                 <div style={styles.bracketLabel}>
@@ -1725,8 +1734,8 @@ const RowDetail = ({ row, filing, otherIncome }) => {
                   <span style={styles.bracketPct}>{pct}%</span>
                   <span style={styles.bracketIncome}>on {fmt(b.incomeInBracket)}</span>
                 </div>
-                <div style={styles.bracketBarTrack}>
-                  <div style={{ ...styles.bracketBarFill, width: `${widthPct}%`, background: BRACKET_COLORS[pct] || '#888' }} />
+                <div style={styles.bracketBarTrack} title={bracketWidth ? `${Math.round(fillPct)}% of the ${pct}% bracket used (${fmt(b.incomeInBracket)} of ${fmt(bracketWidth)})` : 'Top bracket — unbounded'}>
+                  <div style={{ ...styles.bracketBarFill, width: `${fillPct}%`, background: BRACKET_COLORS[pct] || '#888' }} />
                 </div>
                 <div style={styles.bracketTax}>{fmt(b.taxInBracket)}</div>
               </div>

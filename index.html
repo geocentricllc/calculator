@@ -2636,7 +2636,14 @@ const RowDetail = _ref6 => {
     style: styles.detailEmpty
   }, "No federal tax owed this year."), bb.map((b, idx) => {
     const pct = Math.round(b.rate * 100);
-    const widthPct = total > 0 ? b.taxInBracket / total * 100 : 0;
+    // Compute this bracket's full width (top of this bracket - top of previous)
+    const brackets = TAX_BRACKETS_2026[filing];
+    const bIdx = brackets.findIndex(br => Math.abs(br.rate - b.rate) < 1e-9);
+    const prevTop = bIdx > 0 ? brackets[bIdx - 1].top : 0;
+    const thisTop = brackets[bIdx].top;
+    const bracketWidth = Number.isFinite(thisTop) ? thisTop - prevTop : null;
+    // Fill % of this bracket's capacity that was actually used
+    const fillPct = bracketWidth && bracketWidth > 0 ? Math.min(100, b.incomeInBracket / bracketWidth * 100) : 100; // top bracket is unbounded; treat as fully filled if reached
     return /*#__PURE__*/React.createElement("div", {
       key: idx,
       style: styles.bracketRow
@@ -2652,11 +2659,12 @@ const RowDetail = _ref6 => {
     }, pct, "%"), /*#__PURE__*/React.createElement("span", {
       style: styles.bracketIncome
     }, "on ", fmt(b.incomeInBracket))), /*#__PURE__*/React.createElement("div", {
-      style: styles.bracketBarTrack
+      style: styles.bracketBarTrack,
+      title: bracketWidth ? `${Math.round(fillPct)}% of the ${pct}% bracket used (${fmt(b.incomeInBracket)} of ${fmt(bracketWidth)})` : 'Top bracket — unbounded'
     }, /*#__PURE__*/React.createElement("div", {
       style: {
         ...styles.bracketBarFill,
-        width: `${widthPct}%`,
+        width: `${fillPct}%`,
         background: BRACKET_COLORS[pct] || '#888'
       }
     })), /*#__PURE__*/React.createElement("div", {
