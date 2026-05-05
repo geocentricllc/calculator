@@ -334,56 +334,57 @@ function _unsupportedIterableToArray(r, a) { if (r) { if ("string" == typeof r) 
 function _arrayLikeToArray(r, a) { (null == a || a > r.length) && (a = r.length); for (var e = 0, n = Array(a); e < a; e++) n[e] = r[e]; return n; }
 function _iterableToArrayLimit(r, l) { var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"]; if (null != t) { var e, n, i, u, a = [], f = !0, o = !1; try { if (i = (t = t.call(r)).next, 0 === l) { if (Object(t) !== t) return; f = !1; } else for (; !(f = (e = i.call(t)).done) && (a.push(e.value), a.length !== l); f = !0); } catch (r) { o = !0, n = r; } finally { try { if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return; } finally { if (o) throw n; } } return a; } }
 function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
-// 2026 Tax Brackets (estimated based on 2025 + inflation; TCJA expiration uncertain)
+// 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
+// OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
 const TAX_BRACKETS_2026 = {
   mfj: [{
     rate: 0.10,
-    top: 23850
+    top: 24800
   }, {
     rate: 0.12,
-    top: 96950
+    top: 100800
   }, {
     rate: 0.22,
-    top: 206700
+    top: 211400
   }, {
     rate: 0.24,
-    top: 394600
+    top: 403550
   }, {
     rate: 0.32,
-    top: 501050
+    top: 512450
   }, {
     rate: 0.35,
-    top: 751600
+    top: 768700
   }, {
     rate: 0.37,
     top: Infinity
   }],
   single: [{
     rate: 0.10,
-    top: 11925
+    top: 12400
   }, {
     rate: 0.12,
-    top: 48475
+    top: 50400
   }, {
     rate: 0.22,
-    top: 103350
+    top: 105700
   }, {
     rate: 0.24,
-    top: 197300
+    top: 201775
   }, {
     rate: 0.32,
-    top: 250525
+    top: 256225
   }, {
     rate: 0.35,
-    top: 626350
+    top: 640600
   }, {
     rate: 0.37,
     top: Infinity
   }]
 };
 const STD_DEDUCTION_2026 = {
-  mfj: 31500,
-  single: 15750
+  mfj: 32200,
+  single: 16100
 };
 
 // 2026 IRMAA brackets (Part B + D combined annual surcharge per person, estimated)
@@ -1422,9 +1423,9 @@ function RothPlanner() {
       lines.push('');
     }
     lines.push('## METHODOLOGY NOTES');
-    lines.push(`- Tax brackets: 2026 estimates (TCJA expiration assumed not to occur)`);
+    lines.push(`- Tax brackets: official IRS 2026 values per Revenue Procedure 2025-32 (post-OBBBA)`);
     lines.push(`- IRMAA brackets: 2026 estimates`);
-    lines.push(`- Standard deduction MFJ 2026: $31,500; Single 2026: $15,750`);
+    lines.push(`- Standard deduction MFJ 2026: $32,200; Single 2026: $16,100`);
     lines.push(`- Social Security taxation: provisional-income test applied (50% / 85% tiers)`);
     lines.push(`- RMD divisors: IRS Uniform Lifetime Table`);
     lines.push(`- State taxes: NOT modeled`);
@@ -1475,7 +1476,7 @@ function RothPlanner() {
     style: styles.brandSub
   }, "Multi-decade tax & IRMAA projection \xB7 2026 brackets"))))), /*#__PURE__*/React.createElement("div", {
     style: styles.disclaimer
-  }, /*#__PURE__*/React.createElement("strong", null, "Not financial advice."), " This is a planning model for educational use. Tax brackets shown are 2026 estimates; the TCJA expiration and SECURE 2.0 RMD rules may alter outcomes. Consult a fee-only fiduciary CFP or CPA before acting."), /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("strong", null, "Not financial advice."), " This is a planning model for educational use. Tax brackets shown are official 2026 IRS values (Rev. Proc. 2025-32, post-OBBBA). IRMAA brackets are 2026 estimates. Future-year inflation indexing of brackets is not modeled. Consult a fee-only fiduciary CFP or CPA before acting."), /*#__PURE__*/React.createElement("div", {
     style: styles.layout
   }, /*#__PURE__*/React.createElement("aside", {
     style: styles.controlsPane
@@ -2239,7 +2240,7 @@ function RothPlanner() {
     style: styles.footer
   }, /*#__PURE__*/React.createElement("div", {
     style: styles.footerText
-  }, /*#__PURE__*/React.createElement("strong", null, "Methodology note."), " Figures are projections based on stated assumptions and 2026 estimated brackets. Actual results will differ. Reasonable people disagree on whether to fill the 22% or 24% bracket; the answer depends on your specific RMD trajectory, surviving-spouse risk, and state tax outlook.")))), exportOpen && /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("strong", null, "Methodology note."), " Figures are projections based on stated assumptions and official 2026 IRS brackets (Rev. Proc. 2025-32). Actual results will differ. Reasonable people disagree on whether to fill the 22% or 24% bracket; the answer depends on your specific RMD trajectory, surviving-spouse risk, and state tax outlook.")))), exportOpen && /*#__PURE__*/React.createElement("div", {
     style: styles.modalBackdrop,
     onClick: () => setExportOpen(false)
   }, /*#__PURE__*/React.createElement("div", {

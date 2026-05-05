@@ -1,29 +1,30 @@
 import React, { useState, useMemo } from 'react';
 import { LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area } from 'recharts';
 
-// 2026 Tax Brackets (estimated based on 2025 + inflation; TCJA expiration uncertain)
+// 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
+// OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
 const TAX_BRACKETS_2026 = {
   mfj: [
-    { rate: 0.10, top: 23850 },
-    { rate: 0.12, top: 96950 },
-    { rate: 0.22, top: 206700 },
-    { rate: 0.24, top: 394600 },
-    { rate: 0.32, top: 501050 },
-    { rate: 0.35, top: 751600 },
+    { rate: 0.10, top: 24800 },
+    { rate: 0.12, top: 100800 },
+    { rate: 0.22, top: 211400 },
+    { rate: 0.24, top: 403550 },
+    { rate: 0.32, top: 512450 },
+    { rate: 0.35, top: 768700 },
     { rate: 0.37, top: Infinity },
   ],
   single: [
-    { rate: 0.10, top: 11925 },
-    { rate: 0.12, top: 48475 },
-    { rate: 0.22, top: 103350 },
-    { rate: 0.24, top: 197300 },
-    { rate: 0.32, top: 250525 },
-    { rate: 0.35, top: 626350 },
+    { rate: 0.10, top: 12400 },
+    { rate: 0.12, top: 50400 },
+    { rate: 0.22, top: 105700 },
+    { rate: 0.24, top: 201775 },
+    { rate: 0.32, top: 256225 },
+    { rate: 0.35, top: 640600 },
     { rate: 0.37, top: Infinity },
   ],
 };
 
-const STD_DEDUCTION_2026 = { mfj: 31500, single: 15750 };
+const STD_DEDUCTION_2026 = { mfj: 32200, single: 16100 };
 
 // 2026 IRMAA brackets (Part B + D combined annual surcharge per person, estimated)
 const IRMAA_BRACKETS = {
@@ -937,9 +938,9 @@ export default function RothPlanner() {
     }
 
     lines.push('## METHODOLOGY NOTES');
-    lines.push(`- Tax brackets: 2026 estimates (TCJA expiration assumed not to occur)`);
+    lines.push(`- Tax brackets: official IRS 2026 values per Revenue Procedure 2025-32 (post-OBBBA)`);
     lines.push(`- IRMAA brackets: 2026 estimates`);
-    lines.push(`- Standard deduction MFJ 2026: $31,500; Single 2026: $15,750`);
+    lines.push(`- Standard deduction MFJ 2026: $32,200; Single 2026: $16,100`);
     lines.push(`- Social Security taxation: provisional-income test applied (50% / 85% tiers)`);
     lines.push(`- RMD divisors: IRS Uniform Lifetime Table`);
     lines.push(`- State taxes: NOT modeled`);
@@ -996,7 +997,8 @@ export default function RothPlanner() {
 
       <div style={styles.disclaimer}>
         <strong>Not financial advice.</strong> This is a planning model for educational use.
-        Tax brackets shown are 2026 estimates; the TCJA expiration and SECURE 2.0 RMD rules may alter outcomes.
+        Tax brackets shown are official 2026 IRS values (Rev. Proc. 2025-32, post-OBBBA). IRMAA brackets are 2026 estimates.
+        Future-year inflation indexing of brackets is not modeled.
         Consult a fee-only fiduciary CFP or CPA before acting.
       </div>
 
@@ -1442,7 +1444,7 @@ export default function RothPlanner() {
 
           <footer style={styles.footer}>
             <div style={styles.footerText}>
-              <strong>Methodology note.</strong> Figures are projections based on stated assumptions and 2026 estimated brackets.
+              <strong>Methodology note.</strong> Figures are projections based on stated assumptions and official 2026 IRS brackets (Rev. Proc. 2025-32).
               Actual results will differ. Reasonable people disagree on whether to fill the 22% or 24% bracket;
               the answer depends on your specific RMD trajectory, surviving-spouse risk, and state tax outlook.
             </div>
