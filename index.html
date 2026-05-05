@@ -683,7 +683,7 @@ function RothPlanner() {
     _useState30 = _slicedToArray(_useState29, 2),
     useMonteCarlo = _useState30[0],
     setUseMonteCarlo = _useState30[1];
-  const _useState31 = useState(500),
+  const _useState31 = useState(2500),
     _useState32 = _slicedToArray(_useState31, 2),
     mcRuns = _useState32[0],
     setMcRuns = _useState32[1];
@@ -1030,47 +1030,58 @@ function RothPlanner() {
   const totalNoConvIrmaa = finalRow.noConv_cumIrmaa;
   const totalConvIrmaa = finalRow.conv_cumIrmaa;
 
-  // Bracket-fill amounts: largest conversion that exactly fills each bracket,
-  // accounting for ALL sources of taxable income during the conversion window.
-  // Uses the most-constrained year (the one with the most non-conversion income)
-  // so the same conversion amount works every year of the window.
+  // Bracket-fill amounts: largest annual conversion that fills (without crossing)
+  // each bracket every year in the conversion window. Uses the most-constrained
+  // year — i.e., the smallest per-year fill — so the chosen amount works for
+  // every year of the window. Properly accounts for SS provisional-income
+  // taxation feedback: adding more conversion can pull more SS into taxation,
+  // which itself raises taxable income.
   const fillAmounts = useMemo(() => {
     const stdDed = STD_DEDUCTION_2026[filing];
-    // Find non-conversion taxable income in the worst-case conversion year
-    let worstNonConvTaxable = 0;
-    const startAge = Math.min(conversionStartAge, conversionEndAge);
-    const endAge = Math.max(conversionStartAge, conversionEndAge);
-    for (let age = startAge; age <= endAge; age++) {
+    const startA = Math.min(conversionStartAge, conversionEndAge);
+    const endA = Math.max(conversionStartAge, conversionEndAge);
+
+    // For a given year (with its own SS and withdrawal status), find the
+    // largest conversion that keeps taxable income at or below the target.
+    const solveYear = (age, bracketTopTaxable) => {
       const ss = age >= ssStartAge ? ssAnnualBenefit : 0;
-      // Pre-RMD voluntary withdrawal during conversion years
       const wd = age >= withdrawalAge && age < rmdAge ? annualWithdrawal : 0;
-      const otherTaxable = otherIncome + wd;
-      const taxableSS = calcTaxableSS(ss, otherTaxable, filing);
-      const grossTaxable = otherTaxable + taxableSS;
-      if (grossTaxable > worstNonConvTaxable) worstNonConvTaxable = grossTaxable;
-    }
-    // Solve for the conversion amount that brings taxable income (after deduction)
-    // up to each bracket's top edge. Note: adding a conversion can also pull more
-    // SS into taxation, so we binary-search for the exact fill.
-    const solveForBracketTop = bracketTopTaxable => {
+      const baseOther = otherIncome + wd;
+
+      // Quick check: if non-conversion income alone already exceeds target, no room.
+      const baseTaxableSS = calcTaxableSS(ss, baseOther, filing);
+      const baseTaxable = Math.max(0, baseOther + baseTaxableSS - stdDed);
+      if (baseTaxable >= bracketTopTaxable) return 0;
+
+      // Binary search for the conversion amount whose total taxable income
+      // exactly equals the bracket top.
       let lo = 0,
         hi = 2_000_000;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 50; i++) {
         const mid = (lo + hi) / 2;
-        const ss = ssAnnualBenefit; // worst case: SS active
-        const wd = Math.max(startAge, withdrawalAge) >= withdrawalAge && Math.max(startAge, withdrawalAge) < rmdAge ? annualWithdrawal : 0;
-        const otherTaxable = otherIncome + wd + mid;
+        const otherTaxable = baseOther + mid;
         const taxableSS = calcTaxableSS(ss, otherTaxable, filing);
-        const grossTaxable = otherTaxable + taxableSS;
-        const taxableIncome = Math.max(0, grossTaxable - stdDed);
+        const taxableIncome = Math.max(0, otherTaxable + taxableSS - stdDed);
         if (taxableIncome <= bracketTopTaxable) lo = mid;else hi = mid;
       }
-      return Math.max(0, Math.floor(lo / 1000) * 1000);
+      return Math.max(0, lo);
+    };
+
+    // Across all years in the window, take the minimum (most constrained)
+    // per-year fill and round down to the nearest $1,000.
+    const solveWindow = bracketTopTaxable => {
+      let minFill = Infinity;
+      for (let age = startA; age <= endA; age++) {
+        const yearFill = solveYear(age, bracketTopTaxable);
+        if (yearFill < minFill) minFill = yearFill;
+      }
+      if (!Number.isFinite(minFill)) minFill = 0;
+      return Math.max(0, Math.floor(minFill / 1000) * 1000);
     };
     return {
-      fillTo12: solveForBracketTop(TAX_BRACKETS_2026[filing][1].top),
-      fillTo22: solveForBracketTop(TAX_BRACKETS_2026[filing][2].top),
-      fillTo24: solveForBracketTop(TAX_BRACKETS_2026[filing][3].top)
+      fillTo12: solveWindow(TAX_BRACKETS_2026[filing][1].top),
+      fillTo22: solveWindow(TAX_BRACKETS_2026[filing][2].top),
+      fillTo24: solveWindow(TAX_BRACKETS_2026[filing][3].top)
     };
   }, [filing, otherIncome, ssAnnualBenefit, ssStartAge, conversionStartAge, conversionEndAge, withdrawalAge, rmdAge, annualWithdrawal]);
   const fillTo12 = fillAmounts.fillTo12,
