@@ -334,6 +334,8 @@ function _unsupportedIterableToArray(r, a) { if (r) { if ("string" == typeof r) 
 function _arrayLikeToArray(r, a) { (null == a || a > r.length) && (a = r.length); for (var e = 0, n = Array(a); e < a; e++) n[e] = r[e]; return n; }
 function _iterableToArrayLimit(r, l) { var t = null == r ? null : "undefined" != typeof Symbol && r[Symbol.iterator] || r["@@iterator"]; if (null != t) { var e, n, i, u, a = [], f = !0, o = !1; try { if (i = (t = t.call(r)).next, 0 === l) { if (Object(t) !== t) return; f = !1; } else for (; !(f = (e = i.call(t)).done) && (a.push(e.value), a.length !== l); f = !0); } catch (r) { o = !0, n = r; } finally { try { if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return; } finally { if (o) throw n; } } return a; } }
 function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
+const APP_VERSION = '1.0';
+
 // 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
 // OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
 const TAX_BRACKETS_2026 = {
@@ -871,6 +873,35 @@ function RothPlanner() {
       estateImprovementList.push(ei);
     }
 
+    // Identify a representative "median path" — the single simulation whose
+    // total lifetime tax+IRMAA most closely matches the median across all paths.
+    // Using a single coherent path guarantees that for every year, the bracket
+    // breakdown (used by the chart and detail panel) sums exactly to the
+    // displayed tax value. Otherwise, mixing aggregated medians with a single
+    // specific path produces visible mismatches between chart and table.
+    const finalNoConvTotals = allPaths.map(p => {
+      const f = p.noConversion[p.noConversion.length - 1];
+      return f.cumTax + f.cumIrmaa;
+    });
+    const finalConvTotals = allPaths.map(p => {
+      const f = p.withConversion[p.withConversion.length - 1];
+      return f.cumTax + f.cumIrmaa;
+    });
+    const sortedNoConv = [...finalNoConvTotals].sort((a, b) => a - b);
+    const sortedConv = [...finalConvTotals].sort((a, b) => a - b);
+    const medianNoConv = sortedNoConv[Math.floor(sortedNoConv.length / 2)];
+    const medianConv = sortedConv[Math.floor(sortedConv.length / 2)];
+    let medianPathIdx = 0;
+    let bestDist = Infinity;
+    allPaths.forEach((p, idx) => {
+      const dist = Math.abs(finalNoConvTotals[idx] - medianNoConv) + Math.abs(finalConvTotals[idx] - medianConv);
+      if (dist < bestDist) {
+        bestDist = dist;
+        medianPathIdx = idx;
+      }
+    });
+    const medianPath = allPaths[medianPathIdx];
+
     // Aggregate per-age percentiles
     const numYears = allPaths[0].noConversion.length;
     const aggregated = [];
@@ -885,6 +916,10 @@ function RothPlanner() {
           mean: vals.reduce((a, b) => a + b, 0) / vals.length
         };
       };
+      // Use the representative median path for per-year displayed values so
+      // that the chart, table, and detail panel are all internally consistent.
+      const medRow = medianPath.withConversion[i];
+      const medRowNo = medianPath.noConversion[i];
       aggregated.push({
         age,
         noConv_total: pick(p => p.noConversion[i].total),
@@ -893,24 +928,64 @@ function RothPlanner() {
         conv_roth: pick(p => p.withConversion[i].roth),
         noConv_cumTaxIrmaa: pick(p => p.noConversion[i].cumTax + p.noConversion[i].cumIrmaa),
         conv_cumTaxIrmaa: pick(p => p.withConversion[i].cumTax + p.withConversion[i].cumIrmaa),
-        noConv_tax: pick(p => p.noConversion[i].tax),
-        noConv_irmaa: pick(p => p.noConversion[i].irmaa),
-        conv_tax: pick(p => p.withConversion[i].tax),
-        conv_irmaa: pick(p => p.withConversion[i].irmaa),
-        conv_marginalBracket: pick(p => p.withConversion[i].marginalBracket),
-        conv_headroom: pick(p => p.withConversion[i].bracketHeadroom || 0),
-        // Fields that don't depend on returns can be taken from any path
-        conversion: allPaths[0].withConversion[i].conversion,
-        conv_withdrawal: pick(p => p.withConversion[i].withdrawal),
-        conv_ss: allPaths[0].withConversion[i].socialSecurity,
-        conv_taxableSS: pick(p => p.withConversion[i].taxableSS),
-        // Tax bracket breakdown — use first path. In MC mode this is the median-ish
-        // representative breakdown; once RMDs depend on returns this diverges, but
-        // showing one breakdown is more legible than averaging across paths.
-        conv_taxByBracket: allPaths[0].withConversion[i].taxByBracket,
-        noConv_taxByBracket: allPaths[0].noConversion[i].taxByBracket,
+        // Per-year displayed values: pull from the median path so that
+        // tax = sum of taxByBracket within the same path.
+        noConv_tax: {
+          p50: medRowNo.tax,
+          p10: medRowNo.tax,
+          p90: medRowNo.tax,
+          mean: medRowNo.tax
+        },
+        noConv_irmaa: {
+          p50: medRowNo.irmaa,
+          p10: medRowNo.irmaa,
+          p90: medRowNo.irmaa,
+          mean: medRowNo.irmaa
+        },
+        conv_tax: {
+          p50: medRow.tax,
+          p10: medRow.tax,
+          p90: medRow.tax,
+          mean: medRow.tax
+        },
+        conv_irmaa: {
+          p50: medRow.irmaa,
+          p10: medRow.irmaa,
+          p90: medRow.irmaa,
+          mean: medRow.irmaa
+        },
+        conv_marginalBracket: {
+          p50: medRow.marginalBracket,
+          p10: medRow.marginalBracket,
+          p90: medRow.marginalBracket,
+          mean: medRow.marginalBracket
+        },
+        conv_headroom: {
+          p50: medRow.bracketHeadroom || 0,
+          p10: medRow.bracketHeadroom || 0,
+          p90: medRow.bracketHeadroom || 0,
+          mean: medRow.bracketHeadroom || 0
+        },
+        conversion: medRow.conversion,
+        conv_withdrawal: {
+          p50: medRow.withdrawal,
+          p10: medRow.withdrawal,
+          p90: medRow.withdrawal,
+          mean: medRow.withdrawal
+        },
+        conv_ss: medRow.socialSecurity,
+        conv_taxableSS: {
+          p50: medRow.taxableSS,
+          p10: medRow.taxableSS,
+          p90: medRow.taxableSS,
+          mean: medRow.taxableSS
+        },
+        // Tax bracket breakdown — comes from the same median path, so sums to
+        // the displayed tax value above. This makes chart and table consistent.
+        conv_taxByBracket: medRow.taxByBracket,
+        noConv_taxByBracket: medRowNo.taxByBracket,
         // Cumulative SS — deterministic (depends only on age & start age)
-        conv_cumSS: allPaths[0].withConversion[i].cumSS
+        conv_cumSS: medRow.cumSS
       });
     }
     return {
@@ -1474,7 +1549,9 @@ function RothPlanner() {
     style: styles.brandTitle
   }, "Roth Conversion Planner"), /*#__PURE__*/React.createElement("div", {
     style: styles.brandSub
-  }, "Multi-decade tax & IRMAA projection \xB7 2026 brackets"))))), /*#__PURE__*/React.createElement("div", {
+  }, "Multi-decade tax & IRMAA projection \xB7 2026 brackets"))), /*#__PURE__*/React.createElement("div", {
+    style: styles.versionBadge
+  }, "v", APP_VERSION))), /*#__PURE__*/React.createElement("div", {
     style: styles.disclaimer
   }, /*#__PURE__*/React.createElement("strong", null, "Not financial advice."), " This is a planning model for educational use. Tax brackets shown are official 2026 IRS values (Rev. Proc. 2025-32, post-OBBBA). IRMAA brackets are 2026 estimates. Future-year inflation indexing of brackets is not modeled. Consult a fee-only fiduciary CFP or CPA before acting."), /*#__PURE__*/React.createElement("div", {
     style: styles.layout
@@ -1936,15 +2013,16 @@ function RothPlanner() {
     name: "Strategy: IRMAA"
   })))), /*#__PURE__*/React.createElement(ChartCard, {
     title: "Tax by Bracket \u2014 Conversion Strategy",
-    subtitle: "Each bar shows how the year's tax is distributed across federal income tax brackets. Years that spill into higher brackets are immediately visible."
+    subtitle: "Bars show how each year's federal tax is distributed across brackets. The dashed line overlays the IRMAA Medicare surcharge for the same year."
   }, /*#__PURE__*/React.createElement(ResponsiveContainer, {
     width: "100%",
-    height: 280
-  }, /*#__PURE__*/React.createElement(BarChart, {
+    height: 300
+  }, /*#__PURE__*/React.createElement(ComposedChart, {
     data: projection.map(d => {
       const bb = d.conv_taxByBracket || [];
       const row = {
-        age: d.age
+        age: d.age,
+        irmaa: d.conv_irmaa || 0
       };
       bb.forEach(b => {
         const key = `tax_${Math.round(b.rate * 100)}`;
@@ -2019,6 +2097,18 @@ function RothPlanner() {
     stackId: "brackets",
     fill: "#6b1d16",
     name: "37% bracket"
+  }), /*#__PURE__*/React.createElement(Line, {
+    type: "monotone",
+    dataKey: "irmaa",
+    stroke: "var(--accent)",
+    strokeWidth: 2.5,
+    strokeDasharray: "5 3",
+    dot: {
+      r: 2.5,
+      fill: 'var(--accent)'
+    },
+    name: "IRMAA surcharge",
+    isAnimationActive: false
   })))), /*#__PURE__*/React.createElement(ChartCard, {
     title: "Cumulative Tax + IRMAA Paid",
     subtitle: "Tax and IRMAA shown separately, with combined totals \u2014 where the strategies diverge over the lifetime"
@@ -2679,14 +2769,16 @@ const BracketTooltip = _ref11 => {
     payload = _ref11.payload,
     label = _ref11.label;
   if (!active || !payload || !payload.length) return null;
-  // Show only brackets with non-zero tax in this year, in order from lowest to highest.
-  const rows = payload.filter(p => p.value > 0);
-  const total = rows.reduce((sum, p) => sum + p.value, 0);
+  // Separate the IRMAA line (overlay) from bracket bars so it's not summed
+  // into "total tax" — IRMAA is a Medicare premium surcharge, not income tax.
+  const bracketRows = payload.filter(p => p.dataKey !== 'irmaa' && p.value > 0);
+  const irmaaRow = payload.find(p => p.dataKey === 'irmaa' && p.value > 0);
+  const total = bracketRows.reduce((sum, p) => sum + p.value, 0);
   return /*#__PURE__*/React.createElement("div", {
     style: styles.tooltip
   }, /*#__PURE__*/React.createElement("div", {
     style: styles.tooltipLabel
-  }, "AGE ", label), rows.map((p, i) => /*#__PURE__*/React.createElement("div", {
+  }, "AGE ", label), bracketRows.map((p, i) => /*#__PURE__*/React.createElement("div", {
     key: i,
     style: styles.tooltipRow
   }, /*#__PURE__*/React.createElement("span", {
@@ -2698,10 +2790,10 @@ const BracketTooltip = _ref11 => {
     style: styles.tooltipName
   }, p.name), /*#__PURE__*/React.createElement("span", {
     style: styles.tooltipValue
-  }, fmt(p.value)))), rows.length > 1 && /*#__PURE__*/React.createElement("div", {
+  }, fmt(p.value)))), bracketRows.length > 1 && /*#__PURE__*/React.createElement("div", {
     style: {
       ...styles.tooltipRow,
-      borderTop: '1px solid var(--rule)',
+      borderTop: '1px solid rgba(255,255,255,0.15)',
       marginTop: 4,
       paddingTop: 4,
       fontWeight: 700
@@ -2710,9 +2802,25 @@ const BracketTooltip = _ref11 => {
     style: styles.tooltipDot
   }), /*#__PURE__*/React.createElement("span", {
     style: styles.tooltipName
-  }, "Total tax"), /*#__PURE__*/React.createElement("span", {
+  }, "Total federal tax"), /*#__PURE__*/React.createElement("span", {
     style: styles.tooltipValue
-  }, fmt(total))));
+  }, fmt(total))), irmaaRow && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...styles.tooltipRow,
+      borderTop: '1px solid rgba(255,255,255,0.15)',
+      marginTop: 4,
+      paddingTop: 4
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...styles.tooltipDot,
+      background: irmaaRow.color
+    }
+  }), /*#__PURE__*/React.createElement("span", {
+    style: styles.tooltipName
+  }, irmaaRow.name), /*#__PURE__*/React.createElement("span", {
+    style: styles.tooltipValue
+  }, fmt(irmaaRow.value))));
 };
 
 // === STYLES ===
@@ -2836,6 +2944,18 @@ const styles = {
     color: 'var(--ink-soft)',
     fontWeight: 500,
     marginTop: 2
+  },
+  versionBadge: {
+    marginLeft: 'auto',
+    fontFamily: 'var(--mono)',
+    fontSize: 11,
+    fontWeight: 600,
+    color: 'var(--ink-soft)',
+    background: 'var(--surface-2)',
+    border: '1px solid var(--rule)',
+    borderRadius: 4,
+    padding: '4px 8px',
+    letterSpacing: '0.02em'
   },
   headerMeta: {
     display: 'flex',

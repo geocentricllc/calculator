@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area } from 'recharts';
 
+const APP_VERSION = '1.0';
+
 // 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
 // OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
 const TAX_BRACKETS_2026 = {
@@ -381,6 +383,33 @@ export default function RothPlanner() {
       estateImprovementList.push(ei);
     }
 
+    // Identify a representative "median path" — the single simulation whose
+    // total lifetime tax+IRMAA most closely matches the median across all paths.
+    // Using a single coherent path guarantees that for every year, the bracket
+    // breakdown (used by the chart and detail panel) sums exactly to the
+    // displayed tax value. Otherwise, mixing aggregated medians with a single
+    // specific path produces visible mismatches between chart and table.
+    const finalNoConvTotals = allPaths.map(p => {
+      const f = p.noConversion[p.noConversion.length - 1];
+      return f.cumTax + f.cumIrmaa;
+    });
+    const finalConvTotals = allPaths.map(p => {
+      const f = p.withConversion[p.withConversion.length - 1];
+      return f.cumTax + f.cumIrmaa;
+    });
+    const sortedNoConv = [...finalNoConvTotals].sort((a, b) => a - b);
+    const sortedConv = [...finalConvTotals].sort((a, b) => a - b);
+    const medianNoConv = sortedNoConv[Math.floor(sortedNoConv.length / 2)];
+    const medianConv = sortedConv[Math.floor(sortedConv.length / 2)];
+    let medianPathIdx = 0;
+    let bestDist = Infinity;
+    allPaths.forEach((p, idx) => {
+      const dist = Math.abs(finalNoConvTotals[idx] - medianNoConv) +
+                   Math.abs(finalConvTotals[idx] - medianConv);
+      if (dist < bestDist) { bestDist = dist; medianPathIdx = idx; }
+    });
+    const medianPath = allPaths[medianPathIdx];
+
     // Aggregate per-age percentiles
     const numYears = allPaths[0].noConversion.length;
     const aggregated = [];
@@ -395,6 +424,10 @@ export default function RothPlanner() {
           mean: vals.reduce((a, b) => a + b, 0) / vals.length,
         };
       };
+      // Use the representative median path for per-year displayed values so
+      // that the chart, table, and detail panel are all internally consistent.
+      const medRow = medianPath.withConversion[i];
+      const medRowNo = medianPath.noConversion[i];
       aggregated.push({
         age,
         noConv_total: pick(p => p.noConversion[i].total),
@@ -403,24 +436,24 @@ export default function RothPlanner() {
         conv_roth: pick(p => p.withConversion[i].roth),
         noConv_cumTaxIrmaa: pick(p => p.noConversion[i].cumTax + p.noConversion[i].cumIrmaa),
         conv_cumTaxIrmaa: pick(p => p.withConversion[i].cumTax + p.withConversion[i].cumIrmaa),
-        noConv_tax: pick(p => p.noConversion[i].tax),
-        noConv_irmaa: pick(p => p.noConversion[i].irmaa),
-        conv_tax: pick(p => p.withConversion[i].tax),
-        conv_irmaa: pick(p => p.withConversion[i].irmaa),
-        conv_marginalBracket: pick(p => p.withConversion[i].marginalBracket),
-        conv_headroom: pick(p => p.withConversion[i].bracketHeadroom || 0),
-        // Fields that don't depend on returns can be taken from any path
-        conversion: allPaths[0].withConversion[i].conversion,
-        conv_withdrawal: pick(p => p.withConversion[i].withdrawal),
-        conv_ss: allPaths[0].withConversion[i].socialSecurity,
-        conv_taxableSS: pick(p => p.withConversion[i].taxableSS),
-        // Tax bracket breakdown — use first path. In MC mode this is the median-ish
-        // representative breakdown; once RMDs depend on returns this diverges, but
-        // showing one breakdown is more legible than averaging across paths.
-        conv_taxByBracket: allPaths[0].withConversion[i].taxByBracket,
-        noConv_taxByBracket: allPaths[0].noConversion[i].taxByBracket,
+        // Per-year displayed values: pull from the median path so that
+        // tax = sum of taxByBracket within the same path.
+        noConv_tax: { p50: medRowNo.tax, p10: medRowNo.tax, p90: medRowNo.tax, mean: medRowNo.tax },
+        noConv_irmaa: { p50: medRowNo.irmaa, p10: medRowNo.irmaa, p90: medRowNo.irmaa, mean: medRowNo.irmaa },
+        conv_tax: { p50: medRow.tax, p10: medRow.tax, p90: medRow.tax, mean: medRow.tax },
+        conv_irmaa: { p50: medRow.irmaa, p10: medRow.irmaa, p90: medRow.irmaa, mean: medRow.irmaa },
+        conv_marginalBracket: { p50: medRow.marginalBracket, p10: medRow.marginalBracket, p90: medRow.marginalBracket, mean: medRow.marginalBracket },
+        conv_headroom: { p50: medRow.bracketHeadroom || 0, p10: medRow.bracketHeadroom || 0, p90: medRow.bracketHeadroom || 0, mean: medRow.bracketHeadroom || 0 },
+        conversion: medRow.conversion,
+        conv_withdrawal: { p50: medRow.withdrawal, p10: medRow.withdrawal, p90: medRow.withdrawal, mean: medRow.withdrawal },
+        conv_ss: medRow.socialSecurity,
+        conv_taxableSS: { p50: medRow.taxableSS, p10: medRow.taxableSS, p90: medRow.taxableSS, mean: medRow.taxableSS },
+        // Tax bracket breakdown — comes from the same median path, so sums to
+        // the displayed tax value above. This makes chart and table consistent.
+        conv_taxByBracket: medRow.taxByBracket,
+        noConv_taxByBracket: medRowNo.taxByBracket,
         // Cumulative SS — deterministic (depends only on age & start age)
-        conv_cumSS: allPaths[0].withConversion[i].cumSS,
+        conv_cumSS: medRow.cumSS,
       });
     }
 
@@ -992,6 +1025,7 @@ export default function RothPlanner() {
               <div style={styles.brandSub}>Multi-decade tax & IRMAA projection · 2026 brackets</div>
             </div>
           </div>
+          <div style={styles.versionBadge}>v{APP_VERSION}</div>
         </div>
       </header>
 
@@ -1296,13 +1330,13 @@ export default function RothPlanner() {
           {/* Tax-by-bracket stacked chart */}
           <ChartCard
             title="Tax by Bracket — Conversion Strategy"
-            subtitle="Each bar shows how the year's tax is distributed across federal income tax brackets. Years that spill into higher brackets are immediately visible."
+            subtitle="Bars show how each year's federal tax is distributed across brackets. The dashed line overlays the IRMAA Medicare surcharge for the same year."
           >
-            <ResponsiveContainer width="100%" height={280}>
-              <BarChart
+            <ResponsiveContainer width="100%" height={300}>
+              <ComposedChart
                 data={projection.map(d => {
                   const bb = d.conv_taxByBracket || [];
-                  const row = { age: d.age };
+                  const row = { age: d.age, irmaa: d.conv_irmaa || 0 };
                   bb.forEach((b) => {
                     const key = `tax_${Math.round(b.rate * 100)}`;
                     row[key] = b.taxInBracket;
@@ -1323,7 +1357,8 @@ export default function RothPlanner() {
                 <Bar dataKey="tax_32" stackId="brackets" fill="#d63329" name="32% bracket" />
                 <Bar dataKey="tax_35" stackId="brackets" fill="#a02d22" name="35% bracket" />
                 <Bar dataKey="tax_37" stackId="brackets" fill="#6b1d16" name="37% bracket" />
-              </BarChart>
+                <Line type="monotone" dataKey="irmaa" stroke="var(--accent)" strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 2.5, fill: 'var(--accent)' }} name="IRMAA surcharge" isAnimationActive={false} />
+              </ComposedChart>
             </ResponsiveContainer>
           </ChartCard>
 
@@ -1790,24 +1825,33 @@ const HistTooltip = ({ active, payload }) => {
 
 const BracketTooltip = ({ active, payload, label }) => {
   if (!active || !payload || !payload.length) return null;
-  // Show only brackets with non-zero tax in this year, in order from lowest to highest.
-  const rows = payload.filter(p => p.value > 0);
-  const total = rows.reduce((sum, p) => sum + p.value, 0);
+  // Separate the IRMAA line (overlay) from bracket bars so it's not summed
+  // into "total tax" — IRMAA is a Medicare premium surcharge, not income tax.
+  const bracketRows = payload.filter(p => p.dataKey !== 'irmaa' && p.value > 0);
+  const irmaaRow = payload.find(p => p.dataKey === 'irmaa' && p.value > 0);
+  const total = bracketRows.reduce((sum, p) => sum + p.value, 0);
   return (
     <div style={styles.tooltip}>
       <div style={styles.tooltipLabel}>AGE {label}</div>
-      {rows.map((p, i) => (
+      {bracketRows.map((p, i) => (
         <div key={i} style={styles.tooltipRow}>
           <span style={{ ...styles.tooltipDot, background: p.color }} />
           <span style={styles.tooltipName}>{p.name}</span>
           <span style={styles.tooltipValue}>{fmt(p.value)}</span>
         </div>
       ))}
-      {rows.length > 1 && (
-        <div style={{ ...styles.tooltipRow, borderTop: '1px solid var(--rule)', marginTop: 4, paddingTop: 4, fontWeight: 700 }}>
+      {bracketRows.length > 1 && (
+        <div style={{ ...styles.tooltipRow, borderTop: '1px solid rgba(255,255,255,0.15)', marginTop: 4, paddingTop: 4, fontWeight: 700 }}>
           <span style={styles.tooltipDot} />
-          <span style={styles.tooltipName}>Total tax</span>
+          <span style={styles.tooltipName}>Total federal tax</span>
           <span style={styles.tooltipValue}>{fmt(total)}</span>
+        </div>
+      )}
+      {irmaaRow && (
+        <div style={{ ...styles.tooltipRow, borderTop: '1px solid rgba(255,255,255,0.15)', marginTop: 4, paddingTop: 4 }}>
+          <span style={{ ...styles.tooltipDot, background: irmaaRow.color }} />
+          <span style={styles.tooltipName}>{irmaaRow.name}</span>
+          <span style={styles.tooltipValue}>{fmt(irmaaRow.value)}</span>
         </div>
       )}
     </div>
@@ -1936,6 +1980,18 @@ const styles = {
     color: 'var(--ink-soft)',
     fontWeight: 500,
     marginTop: 2,
+  },
+  versionBadge: {
+    marginLeft: 'auto',
+    fontFamily: 'var(--mono)',
+    fontSize: 11,
+    fontWeight: 600,
+    color: 'var(--ink-soft)',
+    background: 'var(--surface-2)',
+    border: '1px solid var(--rule)',
+    borderRadius: 4,
+    padding: '4px 8px',
+    letterSpacing: '0.02em',
   },
   headerMeta: {
     display: 'flex',
