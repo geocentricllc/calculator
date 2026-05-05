@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area } from 'recharts';
 
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 
 // 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
 // OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
@@ -216,7 +216,23 @@ export default function RothPlanner() {
   const [endAge, setEndAge] = useState(90);
   const [payTaxFromIra, setPayTaxFromIra] = useState(true);
   const [withdrawalAge, setWithdrawalAge] = useState(60);
+  const [withdrawalEndAge, setWithdrawalEndAge] = useState(74);
   const [annualWithdrawal, setAnnualWithdrawal] = useState(0);
+  const [withdrawal2Age, setWithdrawal2Age] = useState(0);
+  const [withdrawal2EndAge, setWithdrawal2EndAge] = useState(0);
+  const [annualWithdrawal2, setAnnualWithdrawal2] = useState(0);
+
+  // Helper: compute the withdrawal amount that applies for a given age based
+  // on the configured ranges. RMDs override voluntary withdrawals once active.
+  const withdrawalForAge = (age) => {
+    if (annualWithdrawal > 0 && age >= withdrawalAge && age <= withdrawalEndAge) {
+      return annualWithdrawal;
+    }
+    if (annualWithdrawal2 > 0 && age >= withdrawal2Age && age <= withdrawal2EndAge) {
+      return annualWithdrawal2;
+    }
+    return 0;
+  };
 
   // Monte Carlo settings
   const [useMonteCarlo, setUseMonteCarlo] = useState(true);
@@ -256,7 +272,10 @@ export default function RothPlanner() {
       // Scenario 1: No conversions
       let wd1 = 0;
       if (age >= rmdAge && RMD_DIVISORS[age]) wd1 = trad1 / RMD_DIVISORS[age];
-      else if (age >= withdrawalAge) wd1 = Math.min(annualWithdrawal, trad1);
+      else {
+        const voluntaryWd = withdrawalForAge(age);
+        wd1 = Math.min(voluntaryWd, trad1);
+      }
       trad1 -= wd1;
       const otherTaxable1 = otherIncome + wd1;
       const taxableSS1 = calcTaxableSS(ss, otherTaxable1, filing);
@@ -276,7 +295,10 @@ export default function RothPlanner() {
       }
       let wd2 = 0;
       if (age >= rmdAge && RMD_DIVISORS[age]) wd2 = trad2 / RMD_DIVISORS[age];
-      else if (age >= withdrawalAge) wd2 = Math.min(annualWithdrawal, trad2);
+      else {
+        const voluntaryWd = withdrawalForAge(age);
+        wd2 = Math.min(voluntaryWd, trad2);
+      }
       trad2 -= (wd2 + conv);
 
       const otherTaxable2 = otherIncome + wd2 + conv;
@@ -465,7 +487,8 @@ export default function RothPlanner() {
     };
   }, [iraBalance, currentAge, filing, otherIncome, ssAnnualBenefit, ssStartAge,
       growthRate, conversionAmount, conversionStartAge, conversionEndAge, rmdAge,
-      endAge, payTaxFromIra, withdrawalAge, annualWithdrawal,
+      endAge, payTaxFromIra, withdrawalAge, withdrawalEndAge, annualWithdrawal,
+      withdrawal2Age, withdrawal2EndAge, annualWithdrawal2,
       useMonteCarlo, mcRuns, mcVolatility, mcSeed]);
 
   // For backward compatibility with downstream code: build a "projection" array
@@ -595,7 +618,16 @@ export default function RothPlanner() {
     // largest conversion that keeps taxable income at or below the target.
     const solveYear = (age, bracketTopTaxable) => {
       const ss = age >= ssStartAge ? ssAnnualBenefit : 0;
-      const wd = (age >= withdrawalAge && age < rmdAge) ? annualWithdrawal : 0;
+      // Determine voluntary withdrawal for this age from configured ranges.
+      // RMDs override voluntary withdrawals once active.
+      let wd = 0;
+      if (age < rmdAge) {
+        if (annualWithdrawal > 0 && age >= withdrawalAge && age <= withdrawalEndAge) {
+          wd = annualWithdrawal;
+        } else if (annualWithdrawal2 > 0 && age >= withdrawal2Age && age <= withdrawal2EndAge) {
+          wd = annualWithdrawal2;
+        }
+      }
       const baseOther = otherIncome + wd;
 
       // Quick check: if non-conversion income alone already exceeds target, no room.
@@ -634,7 +666,8 @@ export default function RothPlanner() {
       fillTo24: solveWindow(TAX_BRACKETS_2026[filing][3].top),
     };
   }, [filing, otherIncome, ssAnnualBenefit, ssStartAge, conversionStartAge,
-      conversionEndAge, withdrawalAge, rmdAge, annualWithdrawal]);
+      conversionEndAge, withdrawalAge, withdrawalEndAge, annualWithdrawal,
+      withdrawal2Age, withdrawal2EndAge, annualWithdrawal2, rmdAge]);
   const { fillTo12, fillTo22, fillTo24 } = fillAmounts;
 
   // IRMAA-optimal conversion: largest amount that keeps MAGI under the first IRMAA tier
@@ -652,40 +685,47 @@ export default function RothPlanner() {
       return { amount: fillTo24, constrained: false, threshold: firstTier };
     }
 
-    // Find the worst-case (most constrained) year in the conversion window
-    // that is >= age 63. The binding constraint is whichever year has the
-    // most non-conversion taxable income (SS started = more income = less room).
-    let worstNonConvIncome = 0;
-    for (let age = Math.max(63, conversionStartAge); age <= conversionEndAge; age++) {
-      const ss = age >= ssStartAge ? ssAnnualBenefit : 0;
-      // Pre-RMD withdrawal during conversion years
-      const wd = (age >= withdrawalAge && age < rmdAge) ? annualWithdrawal : 0;
-      const otherTaxable = otherIncome + wd;
-      const taxableSS = calcTaxableSS(ss, otherTaxable, filing);
-      const nonConvIncome = otherTaxable + taxableSS;
-      if (nonConvIncome > worstNonConvIncome) worstNonConvIncome = nonConvIncome;
-    }
+    // Compute voluntary withdrawal for a given age (matches simulation logic)
+    const wdFor = (age) => {
+      if (age >= rmdAge) return 0;
+      if (annualWithdrawal > 0 && age >= withdrawalAge && age <= withdrawalEndAge) {
+        return annualWithdrawal;
+      }
+      if (annualWithdrawal2 > 0 && age >= withdrawal2Age && age <= withdrawal2EndAge) {
+        return annualWithdrawal2;
+      }
+      return 0;
+    };
 
-    // Solve for max conversion such that:
-    //   otherTaxable + conv + taxableSS(otherTaxable + conv) <= firstTier
-    // Since taxableSS may already be maxed at 85%, we can iterate to find it.
-    // Use a binary search for robustness across SS taxation tiers.
-    let lo = 0, hi = 1_000_000;
-    for (let i = 0; i < 40; i++) {
-      const mid = (lo + hi) / 2;
-      // Re-compute with conversion added
-      const ss = ssAnnualBenefit; // worst case: SS active
-      const wd = (Math.max(63, conversionStartAge) >= withdrawalAge &&
-                  Math.max(63, conversionStartAge) < rmdAge) ? annualWithdrawal : 0;
-      const otherTaxable = otherIncome + wd + mid;
-      const taxableSS = calcTaxableSS(ss, otherTaxable, filing);
-      const magi = otherTaxable + taxableSS;
-      if (magi <= firstTier) lo = mid; else hi = mid;
+    // For each IRMAA-constrained year (>= 63 and within conversion window),
+    // solve for the max conversion that keeps MAGI <= firstTier. Take the min
+    // (most constrained year) so the chosen amount works for every year.
+    const solveYearForIrmaa = (age) => {
+      const ss = age >= ssStartAge ? ssAnnualBenefit : 0;
+      const wd = wdFor(age);
+      const baseOther = otherIncome + wd;
+      let lo = 0, hi = 2_000_000;
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        const otherTaxable = baseOther + mid;
+        const taxableSS = calcTaxableSS(ss, otherTaxable, filing);
+        const magi = otherTaxable + taxableSS;
+        if (magi <= firstTier) lo = mid; else hi = mid;
+      }
+      return Math.max(0, lo);
+    };
+
+    let minFill = Infinity;
+    for (let age = Math.max(63, conversionStartAge); age <= conversionEndAge; age++) {
+      const yearFill = solveYearForIrmaa(age);
+      if (yearFill < minFill) minFill = yearFill;
     }
-    const result = Math.max(0, Math.floor(lo / 1000) * 1000);
+    if (!Number.isFinite(minFill)) minFill = 0;
+    const result = Math.max(0, Math.floor(minFill / 1000) * 1000);
     return { amount: result, constrained: true, threshold: firstTier, worstYear: true };
   }, [filing, conversionStartAge, conversionEndAge, otherIncome, ssAnnualBenefit,
-      ssStartAge, withdrawalAge, rmdAge, annualWithdrawal, fillTo24]);
+      ssStartAge, withdrawalAge, withdrawalEndAge, annualWithdrawal,
+      withdrawal2Age, withdrawal2EndAge, annualWithdrawal2, rmdAge, fillTo24]);
 
   // Strategic analysis — examines the projection and surfaces specific findings
   // about the user's settings. Produces structured strengths, concerns, and
@@ -876,8 +916,14 @@ export default function RothPlanner() {
     }
     lines.push('');
     lines.push('## WITHDRAWAL & RMD SETTINGS');
-    lines.push(`- Voluntary withdrawal start age: ${withdrawalAge}`);
-    lines.push(`- Annual voluntary withdrawal amount (pre-RMD): ${fmt(annualWithdrawal)}`);
+    if (annualWithdrawal > 0) {
+      lines.push(`- Voluntary withdrawal range 1: ${fmt(annualWithdrawal)}/yr from age ${withdrawalAge} through ${withdrawalEndAge}`);
+    } else {
+      lines.push(`- Voluntary withdrawal range 1: not configured`);
+    }
+    if (annualWithdrawal2 > 0) {
+      lines.push(`- Voluntary withdrawal range 2: ${fmt(annualWithdrawal2)}/yr from age ${withdrawal2Age} through ${withdrawal2EndAge}`);
+    }
     lines.push(`- RMD start age: ${rmdAge}`);
     lines.push('');
     lines.push('## CONVERSION STRATEGY');
@@ -1063,11 +1109,25 @@ export default function RothPlanner() {
             </div>
           </ControlGroup>
 
-          <ControlGroup label="Withdrawals">
-            <NumberInput label="Withdrawal Start Age" value={withdrawalAge} onChange={setWithdrawalAge} step={1} />
-            <NumberInput label="Annual Withdrawal (pre-RMD)" value={annualWithdrawal} onChange={setAnnualWithdrawal} prefix="$" step={5000} />
+          <ControlGroup label="Withdrawals (Pre-RMD)">
+            <div style={styles.subgroupLabel}>Range 1</div>
+            <NumberInput label="Annual Amount" value={annualWithdrawal} onChange={setAnnualWithdrawal} prefix="$" step={5000} />
+            <div style={styles.rangeRow}>
+              <NumberInput label="From Age" value={withdrawalAge} onChange={setWithdrawalAge} step={1} />
+              <NumberInput label="Through Age" value={withdrawalEndAge} onChange={setWithdrawalEndAge} step={1} />
+            </div>
+            <div style={styles.subgroupLabel}>Range 2 (optional)</div>
+            <NumberInput label="Annual Amount" value={annualWithdrawal2} onChange={setAnnualWithdrawal2} prefix="$" step={5000} />
+            <div style={styles.rangeRow}>
+              <NumberInput label="From Age" value={withdrawal2Age} onChange={setWithdrawal2Age} step={1} />
+              <NumberInput label="Through Age" value={withdrawal2EndAge} onChange={setWithdrawal2EndAge} step={1} />
+            </div>
             <NumberInput label="RMD Start Age" value={rmdAge} onChange={setRmdAge} step={1} />
-            <div style={styles.hint}>SECURE 2.0: age 73 if born 1951–1959, age 75 if born 1960+.</div>
+            <div style={styles.hint}>
+              Two voluntary withdrawal ranges, e.g. a bridge income from 60–66 and a different amount 67–74.
+              Range 1 takes precedence in any overlapping years. RMDs override both once active.
+              SECURE 2.0: RMDs start at age 73 if born 1951–1959, age 75 if born 1960+.
+            </div>
           </ControlGroup>
 
           <ControlGroup label="Conversion Strategy">
@@ -1935,7 +1995,7 @@ const styles = {
     padding: '24px 24px 60px',
   },
   header: {
-    maxWidth: 1600,
+    maxWidth: 1800,
     margin: '0 auto 20px',
     background: 'var(--surface)',
     border: '1px solid var(--rule)',
@@ -2015,7 +2075,7 @@ const styles = {
     boxShadow: '0 0 0 3px rgba(0, 135, 90, 0.15)',
   },
   disclaimer: {
-    maxWidth: 1600,
+    maxWidth: 1800,
     margin: '0 auto 20px',
     padding: '12px 16px',
     background: 'var(--accent-bg)',
@@ -2027,7 +2087,7 @@ const styles = {
     lineHeight: 1.5,
   },
   layout: {
-    maxWidth: 1600,
+    maxWidth: 1800,
     margin: '0 auto',
     display: 'grid',
     gridTemplateColumns: '400px 1fr',
@@ -2230,6 +2290,21 @@ const styles = {
     display: 'flex',
     flexDirection: 'column',
     gap: 10,
+  },
+  subgroupLabel: {
+    fontFamily: 'var(--mono)',
+    fontSize: 10,
+    fontWeight: 600,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    color: 'var(--accent)',
+    marginTop: 4,
+    paddingBottom: 2,
+  },
+  rangeRow: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: 8,
   },
   field: {
     display: 'flex',
@@ -2684,6 +2759,7 @@ const styles = {
   tableWrap: {
     maxHeight: 400,
     overflowY: 'auto',
+    overflowX: 'auto',
   },
   table: {
     width: '100%',
