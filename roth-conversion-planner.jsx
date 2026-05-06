@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { LineChart, Line, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area } from 'recharts';
 
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 
 // 2026 Tax Brackets — IRS Revenue Procedure 2025-32 (post-OBBBA)
 // OBBBA gave a 4% inflation adjustment to the bottom two brackets and 2.3% to higher brackets.
@@ -202,7 +202,7 @@ const buildHistogram = (values, numBins = 30) => {
 };
 
 export default function RothPlanner() {
-  const [iraBalance, setIraBalance] = useState(1000000);
+  const [iraBalance, setIraBalance] = useState(0);
   const [currentAge, setCurrentAge] = useState(58);
   const [filing, setFiling] = useState('mfj');
   const [otherIncome, setOtherIncome] = useState(0);
